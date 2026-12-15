@@ -1,0 +1,41 @@
+{
+  "schema_version": "2.0",
+  "mode": "chart",
+  "case_id": "synthetic-minimal-chart-example",
+  "title": "SYNTHETIC example — response over time",
+  "sources": [
+    {"id": "D1", "path": "source.csv", "sha256": "f482a5a08248397f44e087de3126c34fc7dd184f9ddd6b673c3ee31f8258156b", "version": null},
+    {"id": "T1", "path": "task.md", "sha256": "d88880cfc8239fa2c35ea1b6739d03678738c7ad3d265a63c6d5b40240529d10", "version": null}
+  ],
+  "canvas": {"width_mm": 85, "height_mm": 65, "dpi": 300, "language": "en", "color_space": "RGB", "font_family": "DejaVu Sans"},
+  "evidence": [
+    {"id": "E1", "source_id": "T1", "locator": {"line_start": 1, "line_end": 1}, "quote": "Plot response (mV) against time (h)", "claim": "The synthetic workorder defines the axes and units.", "basis": "explicit synthetic workorder"},
+    {"id": "E2", "source_id": "D1", "locator": {"row": 2, "column": "response_mv"}, "raw_value": "10", "claim": "The response column contains numeric source values; all cells are independently checked by the renderer.", "basis": "actual source cell"}
+  ],
+  "chart": {
+    "evidence_ids": ["E1", "E2"],
+    "missing_tokens": ["", "NA"],
+    "series": [
+      {"value": "Control", "label": "Control", "id": "control", "color": "#0072B2"},
+      {"value": "Treatment", "label": "Treatment", "id": "treatment", "color": "#D55E00"}
+    ],
+    "panels": [{
+      "id": "response",
+      "source_id": "D1",
+      "kind": "line",
+      "x_column": "time_h",
+      "y_column": "response_mv",
+      "series_column": "series",
+      "lower_column": "lower_mv",
+      "upper_column": "upper_mv",
+      "x_label": "Time", "x_unit": "h",
+      "y_label": "Response", "y_unit": "mV",
+      "x_scale": "linear", "y_scale": "linear",
+      "line_order": "x",
+      "legend_position": "right",
+      "show_values": true,
+      "evidence_ids": ["E1", "E2"]
+    }]
+  },
+  "uncertainty": []
+}

@@ -1,0 +1,15 @@
+{
+  "case_id": "synthetic-minimal-chart-example",
+  "synthetic": true,
+  "materials": [{"path": "source.csv"}],
+  "output_contract": {
+    "artifact": "object",
+    "sources": "array",
+    "evidence": "array",
+    "case_status": "string",
+    "verification": "array",
+    "change_log": "array",
+    "missing_information": "array",
+    "uncertainty": "array"
+  }
+}

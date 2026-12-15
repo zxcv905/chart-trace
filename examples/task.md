@@ -1,0 +1,1 @@
+SYNTHETIC MINIMAL INTERFACE EXAMPLE ONLY — not an official case or a scientific finding. Plot response (mV) against time (h), with series from `series` and the supplied absolute lower/upper interval endpoints. Preserve NA as missing. Deliver editable SVG, vector PDF and 300 DPI PNG on an 85 x 65 mm canvas.

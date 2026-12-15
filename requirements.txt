@@ -1,0 +1,10 @@
+# Host-provided prerequisites; the offline Skill never installs packages.
+# Tested locally with Python 3.12.4, matplotlib 3.10.9, Pillow 12.2.0,
+# fontTools 4.62.1, jsonschema 4.25.1 and openpyxl 3.1.5.
+matplotlib>=3.8
+Pillow>=10
+fontTools>=4.50
+jsonschema>=4.20
+openpyxl>=3.1
+# Optional if already installed: CairoSVG>=2.7
+# Optional external inspection commands: Poppler pdfinfo, pdffonts, pdfimages.

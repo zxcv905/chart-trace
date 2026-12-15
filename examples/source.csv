@@ -1,0 +1,5 @@
+series,time_h,response_mv,lower_mv,upper_mv
+Control,0,10,9,11
+Control,2,12,11,13
+Treatment,0,9,8,10
+Treatment,2,NA,NA,NA
