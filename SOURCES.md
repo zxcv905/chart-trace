@@ -1,3 +1,10 @@
+## 本轮方法参考
+
+只研究公开工作方法，统一由本地独立实现。未复制项目代码、提示词、示例资产或模板，未运行上游脚本。引用并不表示拥有再分发授权。
+
+- [Haojae/scipilot-figure-skill](https://github.com/Haojae/scipilot-figure-skill/blob/43098ddb9e6a6d142218540c114f9ed38922fc42/SKILL.md) · 多系列读数必须保留单位、误差定义和实际样本来源。
+- [dazhiyang/scientific-plotting-skill](https://github.com/dazhiyang/scientific-plotting-skill/blob/980cbf9328b4224268dd5fff99c1f2f8158e69cc/SKILL.md) · 在物理宽度下比较字级和多面板对齐。
+
 # V4 方法来源
 
 2026-12-15 阅读下列固定版本的 GitHub 源文件，仅研究方法，未复制上游代码、模板或资源。Matplotlib 采用其项目许可证，Vega-Lite 采用 BSD-3-Clause。运行时不访问网络。

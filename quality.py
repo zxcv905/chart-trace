@@ -114,6 +114,10 @@ def release_checks(task,args,ir,root,out,result):
                         diff=ImageChops.difference(a,b);area=diff.getbbox()
                         if area:diff.save(out/'edit-delta.png')
                         save(out/'edit-pixels.json',dict(bounds=area,visual_change=bool(area),targets=list(items)))
+            from publication_extra import report
+            report(ir,out,svg,nodes,ev,items)
+            from series_map import audit as inspect_series
+            inspect_series(ir,out,nodes)
             lock=file_state(out,root)
             save(path,lock)
             hashes={k:digest(out/v) for k,v in [('figure_sha256','figure.svg'),('ir_sha256','figure_ir.json'),('preview_sha256','figure.png'),('proof_sha256','proof.json')]}
@@ -133,7 +137,7 @@ def release_checks(task,args,ir,root,out,result):
             rows=r['semantic_review']['items']
             need(len(rows)==len(items) and {x['element_id'] for x in rows}==set(items) and all(x['status']=='supported' and x.get('reason','').strip() for x in rows),'review coverage or evidence reasons incomplete')
             checks.append(check('source, PDF, SVG, PNG and evidence bound to current review',True))
-        result['artifact'].update(trace='trace.json',proof='proof.json',thumbnail='thumbnail.png')
+        result['artifact'].update(figure_key='figure-key.md',print_check='print-check.json',print_proof='print-proof.png',trace='trace.json',proof='proof.json',thumbnail='thumbnail.png')
     except Exception as e:
         c=check('release verification',False,str(e))
         if args.command=='build':c['stage']='build'

@@ -31,6 +31,25 @@ def local(name):
     return name.rsplit("}", 1)[-1]
 
 
+def bar_texture(layer,key,x,y,w,h,series):
+    # Fully explicit geometry for SVG export without embedded patterns.
+    if not series or w<5 or h<4:return
+    if not key.startswith('p') or '-legend-swatch-' not in key:
+        w=min(8,w*.23)
+        if w<3:return
+    path=[]
+    if series%3==1:
+        step=max(4.2,h/30)
+        for j in range(int(h/step)):
+            yy=y+step*(j+.5)
+            path.append(f'M{x+1:g} {yy:g} L{x+w-1:g} {yy:g}')
+    elif series%3==2:
+        step=max(4,w/24)
+        for j in range(int(w/step)):
+            xx=x+step*(j+.5)
+            path.append(f'M{xx:g} {y+1:g} L{xx:g} {y+h-1:g}')
+    if path:elem(layer,'path',id=key+'-texture',d=' '.join(path),fill='none',stroke='#ffffff',stroke_width=.55)
+
 def elem(parent, name, attrs=None, text=None, **kwargs):
     values = {**(attrs or {}), **kwargs}
     node = ET.SubElement(parent, tag(name), {k.replace("_", "-"): str(v) for k, v in values.items() if v is not None})
@@ -610,6 +629,7 @@ def render_chart(ir, root, out):
                 else:
                     node = elem(marks, "rect", attrs, x=xx - bw / 2, y=min(yy, zero), width=bw,
                                 height=abs(yy - zero), fill=r["color"], stroke="#172033", stroke_width=.6)
+                    if panel.get("texture",True):bar_texture(marks,r["mark_id"],xx-bw/2,min(yy,zero),bw,abs(yy-zero),r["series_index"])
                     geometry = {"kind": "bar", "x": xx - bw / 2, "y": min(yy, zero), "width": bw,
                                 "height": abs(yy - zero), "baseline": zero}
             else:
@@ -682,6 +702,7 @@ def render_chart(ir, root, out):
             if panel.get("kind") in ("bar","boxplot"):
                 elem(legends, "rect", id=f"p{pi}-legend-swatch-{enc['series_index']}", x=lx, y=ly - 10, width=14, height=10,
                      fill=enc["color"], stroke="#172033", stroke_width=.6, data_series=enc["series_id"])
+                if panel["kind"]=="bar" and panel.get("texture",True):bar_texture(legends,f"p{pi}-legend-swatch-{enc['series_index']}",lx,ly-10,14,10,enc['series_index'])
             else:
                 elem(legends, "line", id=f"p{pi}-legend-swatch-{enc['series_index']}", x1=lx, y1=ly - 5, x2=lx + 16, y2=ly - 5,
                      stroke=enc["color"], stroke_width=2, data_series=enc["series_id"])
