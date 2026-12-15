@@ -17,13 +17,13 @@ Every chart and panel needs `evidence_ids` covering the workorder and source sem
 
 `chart` has `evidence_ids`, `panels`, optional `columns` (panel grid columns), `missing_tokens`, `series`, `footnote`, `allow_unplottable` and `data_edits`.
 
-Each panel supports:
+Choose one heatmap for an original long table or use the following panel fields for line, scatter, grouped bars and summary boxplots. See [publication rules](publication.md) for wide_columns, style, share_x/y, panel_label, n_column and symbol_column. For a heatmap use the separate field list at the end of this file. Omit where, filters, series, conversions, reversal flags, intervals, revision_of and data_edits. Use the supplied updated table for regeneration.
 
 ```json
 {
   "id":"safe_panel_id", "title":"Actual panel title",
   "source_id":"D", "sheet":"Actual sheet", "header_row":1,
-  "kind":"line | scatter | bar",
+  "kind":"line | scatter | bar | boxplot",
   "x_column":"actual x field", "y_column":"actual numeric y field",
   "series_column":"actual group field", "series_label":"only for an ungrouped panel",
   "lower_column":"absolute lower endpoint", "upper_column":"absolute upper endpoint",
@@ -49,7 +49,7 @@ Only `source_id,x_column,y_column,x_label,y_label,evidence_ids` are universally 
 
 `chart.series` optionally fixes order and encoding using `{value,label,id,color}` entries; `value` is the exact source series string. It must cover every selected series exactly once. For panels without `series_column`, the panel ID is the internal series value and `series_label` supplies the display label. If omitted, series are derived in actual source/panel order with an RGB palette. The same encoding object drives marks and legends. Style colors are not scientific classifications.
 
-## Exact data edits and generated-chart revisions
+## Exact data edits and generated-chart revisions for line, scatter, boxplot and bar
 
 `chart.data_edits` is a list of:
 
@@ -82,3 +82,8 @@ Preconditions are exact; absent old attributes use `old_value:null`. Shared defi
 ## Output adaptation
 
 `result_bindings`, `result_fields` and `output_names` are defined in `rules/contract.md`. They expose real generated artifacts/findings only and cannot override status, evidence or checker results. The synthetic `examples/ir.json` is a renderer fixture, never a general extraction template or official answer.
+
+
+## Additional supported fields
+
+Only when a heatmap is requested from an unaggregated long table, use mode chart with one chart.panels item, kind heatmap. Set id, source_id, x_column (column categories), row_column (row categories), y_column (numeric measurements), x_label, y_label, unit, value_label and evidence_ids. Provide chart.evidence_ids, actual missing_tokens and optional sheet/header_row. Optional x_order/row_order must be full permutations. Optional domain [low,high] must cover every observation. A constant series needs a justified nondegenerate domain. One value per coordinate. NA denotes missing, -- denotes no record, zero remains zero. Maximum 625 cells subject to readability. Heatmaps use original units and a supplied updated table for regeneration. Use the other modes for data patches and multi-panel work. Query python /skills/weekly-skill/lookup.py --map /app/output/data_map.json --mark ID or --cell 'SOURCE|SHEET|A1'. Independently check categories and legend against the table.

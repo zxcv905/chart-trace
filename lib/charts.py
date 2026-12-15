@@ -5,6 +5,7 @@ semantics. This module rereads the actual source cells, applies only explicit
 cell corrections, renders editable SVG, and independently reverses final SVG
 geometry through the actual tick calibration. It performs no statistics.
 """
+from . import publication as pub
 import copy
 import csv
 import json
@@ -38,7 +39,7 @@ def elem(parent, name, attrs=None, text=None, **kwargs):
 
 
 def fmt(value):
-    if abs(value) < 1e-14:
+    if value == 0:
         value = 0.0
     return format(value, ".12g")
 
@@ -57,7 +58,9 @@ def convert(value, config, axis):
     if value is None:
         return None
     scale, offset = conversion(config, axis)
-    return value * scale + offset
+    v=value*scale+offset
+    if not math.isfinite(v):raise ValueError("Nonfinite converted value")
+    return v
 
 
 def source_for(ir, source_id):
@@ -92,11 +95,16 @@ def prepare_records(ir, root):
     prepared, tables, all_records = [], {}, []
     for pi, panel in enumerate(panels):
         panel = dict(panel)
+        panel.setdefault("kind","line")
+        panel.setdefault("x_scale","category" if panel["kind"] in ("bar","boxplot") else "linear")
+        panel.setdefault("y_scale","linear")
+        if len(panels)==1 and not panel.get("series_column") and not panel.get("wide_columns"):
+            panel.setdefault("legend_position","none")
         panel.setdefault("id", "panel-" + str(pi + 1))
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]*", panel["id"]):
             raise ValueError("Unsafe panel ID: " + panel["id"])
-        if panel.get("kind", "line") not in {"line", "scatter", "bar"}:
-            raise ValueError("Supported source-driven kinds: line, scatter, bar")
+        if panel.get("kind", "line") not in {"line", "scatter", "bar","boxplot"}:
+            raise ValueError("Expected line, scatter, bar, boxplot or a standalone heatmap")
         if panel.get("x_scale", "linear") not in {"linear", "log", "category"}:
             raise ValueError("x_scale must be linear, log or category")
         if panel.get("y_scale", "linear") not in {"linear", "log"}:
@@ -118,8 +126,25 @@ def prepare_records(ir, root):
             tables[table_key] = table
         table = tables[table_key]
         panel["sheet"] = table["sheet"]
-        columns = [panel["x_column"], panel["y_column"]]
+        wide = panel.get("wide_columns",[])
+        if wide and (wide[0]!=panel['y_column'] or len(set(wide))!=len(wide) or panel.get('series_column') or panel.get('lower_column') or panel.get('n_column') or panel.get('symbol_column') or panel["kind"]=="boxplot"):
+            raise ValueError('wide_columns must be distinct, start at y_column and not mix with series/interval/count fields')
+        columns = [panel["x_column"]]+(wide or [panel["y_column"]])
+        if panel['kind']=='boxplot':
+            if panel["x_scale"]!="category" or any(not panel.get(k) for k in ("lower_column","q1_column","q3_column","upper_column")):
+                raise ValueError('Boxplot requires a category and supplied low, Q1, median, Q3, high columns')
+            columns.extend([panel["q1_column"],panel["q3_column"]])
+        if panel.get('n_column'):columns.append(panel["n_column"])
+        if panel.get('symbol_column'):
+            columns.append(panel['symbol_column'])
+            cited=[str(e.get('quote') or e.get('raw_value') or '') for e in ir['evidence'] if e['id'] in panel['evidence_ids']]
+            key=panel.get('symbol_key','')
+            if not key.strip() or not any(key in q for q in cited):
+                raise ValueError('symbol_key must quote the original legend exactly in panel evidence')
+            if not panel.get('show_values',True):raise ValueError('Symbol column requires visible value labels')
+        if panel.get('filters'):raise ValueError('Use where for exact selection')
         columns += [panel[k] for k in ["series_column", "lower_column", "upper_column"] if panel.get(k)]
+        if len(columns)!=len(set(columns)):raise ValueError("Data roles must reference distinct source columns")
         if any(c not in table["columns"] for c in columns):
             raise ValueError("Panel " + panel["id"] + " missing source columns: " +
                              str([c for c in columns if c not in table["columns"]]))
@@ -132,13 +157,19 @@ def prepare_records(ir, root):
         if not isinstance(where, dict) or any(k not in table["columns"] for k in where):
             raise ValueError("where must be exact matches on actual source columns")
         records = []
-        for row in table["rows"]:
+        for row,yfield in ((row,field) for row in table["rows"] for field in wide or [panel["y_column"]]):
             if any(row["values"][k] != raw_text(v) for k, v in where.items()):
                 continue
-            xv, yv = row["values"][panel["x_column"]], row["values"][panel["y_column"]]
+            xv, yv = row["values"][panel["x_column"]], row["values"][yfield]
             series_raw = row["values"][panel["series_column"]] if panel.get("series_column") else panel["id"]
             key = "|".join([panel["id"], source["id"], table["sheet"], "row:" + str(row["row"])])
-            roles = {"x": panel["x_column"], "y": panel["y_column"]}
+            if wide:
+                series_raw=yfield
+                key+='|'+row["cells"][yfield]
+            roles = {"x": panel["x_column"], "y": yfield}
+            if panel["kind"]=="boxplot":roles.update(q1=panel['q1_column'],q3=panel['q3_column'])
+            if panel.get("n_column"):roles["n"]=panel["n_column"]
+            if panel.get("symbol_column"):roles["symbol"]=panel["symbol_column"]
             if panel.get("lower_column"):
                 roles.update(lower=panel["lower_column"], upper=panel["upper_column"])
             if panel.get("series_column"):
@@ -194,19 +225,45 @@ def prepare_records(ir, root):
                     record.update(status="missing", reason="incomplete x/y")
             except ValueError:
                 raise
+            record['rid']=str(row['row'])+('-'+str(wide.index(yfield)) if wide else '')
+            if 'n' in cells and cells['n']['raw_value'] not in missing:
+                sample=numeric(cells['n']['raw_value'],missing,key+'/n')
+                if sample<=0 or not sample.is_integer():raise ValueError('Sample size must be a positive integer at '+key)
+                record['n']=int(sample)
+            if 'symbol' in cells and cells['symbol']['raw_value'] not in missing:
+                symbol=cells['symbol']['raw_value']
+                if not symbol.strip() or len(symbol)>12 or symbol not in panel['symbol_key'] or record['status']!='observed':
+                    raise ValueError('Missing or unmatched annotation legend at '+key)
+                record['symbol']=symbol
+            if panel['kind']=='boxplot':
+                for role in ('q1','q3'):
+                    record[role]=convert(numeric(cells[role]['raw_value'],missing,key+'/'+role),panel,'y')
+                five=[record[v] for v in ('lower','q1','y','q3','upper')]
+                if not all(x is None for x in five) and (None in five or sorted(five)!=five):
+                    raise ValueError('Incomplete or unordered five-number summary at '+key)
             record["units"] = {"x": panel.get("x_unit", ""), "y": panel.get("y_unit", "")}
             record["conversion"] = {a: conversion(panel, a) for a in ["x", "y"]}
             records.append(record)
         if not records:
             raise ValueError("Panel " + panel["id"] + " has no rows after exact filters")
-        if panel.get("kind") == "bar":
+        if panel.get("kind") in ("bar","boxplot"):
             pairs = [(r["x_raw"], r["series_value"]) for r in records]
             if len(pairs) != len(set(pairs)):
                 raise ValueError("Grouped bars require one source row per category-series pair; aggregation is never inferred")
+        panel.setdefault("show_values",bool(panel.get('n_column') or panel.get('symbol_column')) or len(records)<=32)
+        if panel["show_values"] and len(records)>300:
+            raise ValueError('Over 300 labels in one panel. Split the panel or omit optional value labels explicitly.')
         panel["records"] = records
         prepared.append(panel)
         all_records.extend(records)
     # One global encoding drives every mark and legend; source order breaks ties.
+    for edit in updates:
+        matched={(r["source_id"],r["sheet"],r["row"]) for r in all_records if
+            r['source_id']==edit['source_id'] and r['sheet']==edit.get('sheet',r['sheet']) and r['row']==edit['row']
+            and any(c['column']==edit['column'] for c in r['cells'].values())}
+        if len(matched)!=1:raise ValueError("Edit must bind exactly one plotted source cell")
+    if len({p["id"] for p in prepared})!=len(prepared):raise ValueError("Duplicate panel ID")
+    palette=pub.theme(chart)['palette']
     keys = list(dict.fromkeys(r["series_value"] for p in prepared for r in p["records"]))
     configured = chart.get("series")
     encoding = []
@@ -223,15 +280,15 @@ def prepare_records(ir, root):
                 raise ValueError("Configured series is absent from selected source rows: " + value)
             encoding.append({"series_index": index, "series_id": item.get("id", "series-" + str(index)),
                              "value": value, "label": item.get("label", value),
-                             "color": item.get("color", PALETTE[index % len(PALETTE)])})
-        if {e["value"] for e in encoding} != set(keys):
+                             "color": item.get("color", palette[index % len(palette)])})
+        if len(encoding)!=len(keys) or {e["value"] for e in encoding} != set(keys):
             raise ValueError("chart.series must cover every selected series exactly once")
     else:
         for index, value in enumerate(keys):
             panel = next(p for p in prepared if p["id"] == value) if any(p["id"] == value and not p.get("series_column") for p in prepared) else None
             label = panel.get("series_label", panel["y_column"]) if panel else (value if value else "(missing series)")
             encoding.append({"series_index": index, "series_id": "series-" + str(index), "value": value,
-                             "label": label, "color": PALETTE[index % len(PALETTE)]})
+                             "label": label, "color": palette[index % len(palette)]})
     if len({e["series_id"] for e in encoding}) != len(encoding):
         raise ValueError("Duplicate series IDs")
     for e in encoding:
@@ -244,6 +301,11 @@ def prepare_records(ir, root):
             r.update(series_id=e["series_id"], series_label=e["label"], series_index=e["series_index"], color=e["color"])
     for panel in prepared:
         panel["encoding"] = [e for e in encoding if any(r["series_value"] == e["value"] for r in panel["records"])]
+        if panel.get('legend_position')=='none' and len(panel["encoding"])>1:
+            raise ValueError("Multiple series require a legend")
+        if len({e['label'] for e in panel['encoding']})!=len(panel['encoding']):
+            raise ValueError("Ambiguous series labels")
+    pub.common_domains(prepared,chart,make_axis)
     return {"chart": chart, "panels": prepared, "tables": tables, "records": all_records, "encoding": encoding}
 
 
@@ -262,7 +324,7 @@ def make_axis(panel, axis, records, plot_range):
     explicit = panel.get(axis + "_domain")
     reverse = bool(panel.get(axis + "_reverse", False))
     if scale == "category":
-        observed = list(dict.fromkeys(r["x"] for r in records if r["status"] == "observed"))
+        observed = list(dict.fromkeys(r["x"] for r in records if r["x"] is not None))
         domain = panel.get("category_order", observed)
         if not isinstance(domain, list) or len(domain) != len(set(domain)) or set(domain) != set(observed):
             raise ValueError("category_order must contain each observed category exactly once")
@@ -271,6 +333,8 @@ def make_axis(panel, axis, records, plot_range):
     candidates = []
     for r in records:
         if r["status"] != "observed":
+            if axis=="x" and r["status"]=="missing" and r["x"] is not None and (scale!="log" or r["x"]>0):
+                candidates.append(r["x"])
             continue
         candidates.append(r[axis])
         if axis == "y" and panel.get("kind") == "bar":
@@ -297,6 +361,7 @@ def make_axis(panel, axis, records, plot_range):
         lo, hi = math.floor(lo / step) * step, math.ceil(hi / step) * step
         if lo == hi:
             hi = lo + step
+    if axis=="y" and panel["kind"]=="bar" and not lo<=0<=hi:raise ValueError('Bar domain must contain zero')
     if scale == "log" and lo <= 0:
         raise ValueError("Log domains must be strictly positive")
     for r in records:
@@ -310,8 +375,8 @@ def make_axis(panel, axis, records, plot_range):
         start, end = math.ceil(math.log10(lo)), math.floor(math.log10(hi))
         stride = max(1, math.ceil((end - start + 1) / 8))
         ticks = [10.0 ** p for p in range(start, end + 1, stride)]
-        if not ticks:
-            ticks = [lo, hi]
+        if len(ticks)<2:
+            ticks = sorted(set([lo,*ticks,hi]))
     else:
         step = nice_step(hi - lo)
         first = math.ceil((lo - step * 1e-10) / step)
@@ -321,8 +386,8 @@ def make_axis(panel, axis, records, plot_range):
             step = nice_step(hi - lo, 4)
             first, last = math.ceil(lo / step), math.floor(hi / step)
         ticks = [(first + i) * step for i in range(max(0, last - first + 1))]
-        if not ticks:
-            ticks = [lo, hi]
+        if len(ticks)<2:
+            ticks = sorted(set([lo,*ticks,hi]))
     return {"scale": scale, "domain": [lo, hi], "range": plot_range, "reverse": reverse,
             "unit": panel.get(axis + "_unit", ""), "ticks": ticks}
 
@@ -363,11 +428,16 @@ def layout_panel(panel, cell_w, cell_h, font_path):
     if position == "right" and labels:
         measured = max(font.getlength(s) / 100 * 10 for s in labels)
         reserve = min(cell_w * .38, max(68, measured + 34))
-    left = max(48, min(68, cell_w * .18))
-    top = 43
+    left = max(41,min(62,cell_w*.145))
+    top = 51 if panel.get("_title") else 33
     legend_rows = math.ceil(len(labels) / min(3, max(1, len(labels)))) if position == "bottom" else 0
-    bottom_pad = 65 + legend_rows * 20 if position == "bottom" else 58
-    right = cell_w - 12 - reserve
+    bottom_pad = 56 + legend_rows*23 if position=="bottom" else 47
+    if panel.get("x_scale")=="category":
+        from .graphics import _wrap
+        cats=list(dict.fromkeys(r["x"] for r in panel["records"] if r["x"] is not None))
+        band=(cell_w-left-12-reserve)/max(1,len(cats))
+        bottom_pad+=max([0]+[len(_wrap(v,max(12,band-3),9,font_path))-1 for v in cats])*12
+    right = cell_w - 16 - reserve
     bottom = cell_h - bottom_pad
     if right - left < 75 or bottom - top < 65:
         raise ValueError("Canvas/panel too small for labels and plot: " + panel["id"])
@@ -376,6 +446,9 @@ def layout_panel(panel, cell_w, cell_h, font_path):
 
 
 def render_chart(ir, root, out):
+    if ir['chart']['panels'][0].get('kind')=='heatmap':
+        from subject import render_heat
+        return render_heat(ir,root,out)
     from .graphics import _font
     prepared = prepare_records(ir, root)
     chart, panels, encoding = prepared["chart"], prepared["panels"], prepared["encoding"]
@@ -390,13 +463,28 @@ def render_chart(ir, root, out):
                        p.get("title", p["id"]), p.get("x_scale", "linear"), p.get("y_scale", "linear")]
         all_labels += [r["x_raw"] for r in p["records"]]
     all_labels += [e["label"] for e in encoding]
+    all_labels.extend(p.get('panel_label','') for p in panels)
+    style=pub.theme(chart)
+    all_labels.extend(p.get("interval_label","") for p in panels)
+    zh=str(canvas.get("language","")).lower().startswith("zh")
+    footnote = chart.get("footnote", "NA 表示原表缺失，未插补或推算统计量。" if zh else "NA = missing source value. No imputation or inferred statistics.")
+    if not chart.get('footnote'):
+        footnote=pub.caption(prepared,zh)
+    for p in panels:
+        if p.get('symbol_column') and p['symbol_key'] not in footnote:
+            footnote=(footnote+' '+p['symbol_key']).strip()
+    all_labels.append(footnote)
     family, font_path, font_report = _font("\n".join(map(str, all_labels)), canvas.get("font_family", "DejaVu Sans"))
     columns = chart.get("columns", 1 if len(panels) < 3 else 2)
     if type(columns) is not int or not 1 <= columns <= len(panels):
         raise ValueError("columns must be an integer between 1 and panel count")
     rows = math.ceil(len(panels) / columns)
-    title_space = 28 if ir.get("title") else 8
-    footer_space = 22
+    from .graphics import _wrap
+    body=style['body_pt']*25.4*4/72
+    title_font=max(15,body*1.62)
+    title_space = 11+title_font*1.15*len(_wrap(ir["title"],width-24,title_font,font_path)) if ir.get("title") else 8
+    footer_space = (13+body*1.2*len(_wrap(footnote,width-24,body,font_path))) if footnote else 4
+    pub.size_panels(panels,chart)
     cell_w, cell_h = width / columns, (height - title_space - footer_space) / rows
     svg = ET.Element(tag("svg"), {"width": fmt(canvas["width_mm"]) + "mm", "height": fmt(canvas["height_mm"]) + "mm",
                                   "viewBox": "0 0 " + fmt(width) + " " + fmt(height), "font-family": family,
@@ -407,8 +495,8 @@ def render_chart(ir, root, out):
     elem(background, "rect", id="canvas-background", x=0, y=0, width=width, height=height, fill="#ffffff")
     labels = elem(svg, "g", id="layer-figure-labels")
     if ir.get("title"):
-        add_text(labels, font_path, ir["title"], width - 24, 2, id="figure-title", x=12, y=19,
-                 font_size=15, font_weight="bold")
+        add_text(labels, font_path, ir["title"], width - 24, 2, id="figure-title", x=12, y=title_font+3,
+                 font_size=title_font, font_weight="bold")
     layer_panels = elem(svg, "g", id="layer-panels")
     map_records, map_segments, axes_report, layout_report = [], [], {}, {}
     for pi, panel in enumerate(panels):
@@ -462,21 +550,24 @@ def render_chart(ir, root, out):
                      x=left - 7, y=pos + 3, text_anchor="end", font_size=9, data_value=fmt(value))
         elem(grid, "line", id=f"p{pi}-axis-x", x1=left, y1=bottom, x2=right, y2=bottom, stroke="#172033", stroke_width=1.1)
         elem(grid, "line", id=f"p{pi}-axis-y", x1=left, y1=top, x2=left, y2=bottom, stroke="#172033", stroke_width=1.1)
+        if panel['kind']=='bar' and min(y_axis['domain'])<0<max(y_axis['domain']):
+            baseline=axis_map(0,y_axis)
+            elem(grid,'line',id=f'p{pi}-zero',x1=left,x2=right,y1=baseline,y2=baseline,stroke='#526575',stroke_width=1.1)
         x_full = panel["x_label"] + (" (" + panel["x_unit"] + ")" if panel.get("x_unit") else "")
         y_full = panel["y_label"] + (" (" + panel["y_unit"] + ")" if panel.get("y_unit") else "")
-        add_text(annotations, font_path, panel.get("title", panel["id"]), right - left, 2,
-                 id=f"p{pi}-title", x=left, y=15, font_size=12, font_weight="bold", text_anchor="start")
+        if panel.get("_title"):
+            add_text(annotations,font_path,panel["_title"],cell_w-left-14,1,id=f"p{pi}-title",x=left,y=15,font_size=13,font_weight="bold",text_anchor="start")
         add_text(annotations, font_path, y_full, right - left, 2, id=f"p{pi}-y-label",
-                 x=left, y=32, font_size=10, text_anchor="start")
+                 x=left, y=top-14, font_size=10, text_anchor="start")
         add_text(annotations, font_path, x_full, right - left, 2, id=f"p{pi}-x-label",
-                 x=(left + right) / 2, y=cell_h - (layout["legend_rows"] * 20 + 39 if panel.get("legend_position", "right") == "bottom" else 28),
+                 x=(left + right) / 2, y=cell_h - (layout["legend_rows"] * 23 + 15 if panel.get("legend_position", "right") == "bottom" else 10),
                  font_size=10, text_anchor="middle")
         # Stable source-category coordinates, including grouped-bar offsets.
         def xpos(record):
             if x_axis["scale"] == "category":
                 index = categories.index(record["x"])
                 center = x_axis["category_positions"][index]
-                if panel.get("kind") == "bar":
+                if panel.get("kind") in ("bar","boxplot"):
                     n = len(panel["encoding"])
                     band_width = x_axis["band"] * .74
                     offset = -band_width / 2 + (record["series_index"] + .5) * band_width / n
@@ -500,14 +591,16 @@ def render_chart(ir, root, out):
                         xx = xpos(r)
                     except (ValueError, KeyError):
                         continue
-                    r["missing_indicator_id"] = f"p{pi}-r{r['row']}-missing"
+                    r["missing_indicator_id"] = f"p{pi}-r{r['rid']}-missing"
                     elem(annotations, "text", id=r["missing_indicator_id"], x=xx, y=bottom - 4,
                          text_anchor="middle", font_size=9, fill="#8a4b00", data_key=r["data_key"], data_mark="missing", text="NA")
                 continue
             xx, yy = xpos(r), axis_map(r["y"], y_axis)
             attrs = {"id": r["mark_id"], "data_key": r["data_key"], "data_mark": "observation",
                      "data_series": r["series_id"], "data_row": r["row"], "data_unit": r["units"]["y"]}
-            if panel.get("kind") == "bar":
+            if panel["kind"]=="boxplot":
+                pub.draw_box(elem,marks,r,attrs,xx,yy,y_axis,axis_map)
+            elif panel.get("kind") == "bar":
                 zero = axis_map(0, y_axis)
                 bw = r["bar_width_svg"]
                 if abs(yy - zero) < 1e-12:
@@ -522,10 +615,11 @@ def render_chart(ir, root, out):
             else:
                 elem(marks, "circle", attrs, cx=xx, cy=yy, r=3.2, fill=r["color"], stroke="#ffffff", stroke_width=.7)
                 geometry = {"kind": "point", "cx": xx, "cy": yy, "r": 3.2}
-            r["geometry"] = geometry
+            if panel["kind"]!="boxplot":r["geometry"] = geometry
             if r["lower"] is not None:
                 ylow, yhigh = axis_map(r["lower"], y_axis), axis_map(r["upper"], y_axis)
-                elem(marks, "path", id=r["error_mark_id"], d=f"M{fmt(xx)} {fmt(ylow)} L{fmt(xx)} {fmt(yhigh)}",
+                layer=marks
+                elem(layer, "path", id=r["error_mark_id"], d=f"M{fmt(xx)} {fmt(ylow)} L{fmt(xx)} {fmt(yhigh)}",
                      fill="none", stroke=r["color"], stroke_width=1.2, data_key=r["data_key"], data_mark="error",
                      data_series=r["series_id"])
                 for suffix, ey in [("lower", ylow), ("upper", yhigh)]:
@@ -539,8 +633,14 @@ def render_chart(ir, root, out):
                     label_y = yy - 7 if not panel.get("y_reverse") else yy + 14
                 y_scale_factor, y_offset = conversion(panel, "y")
                 display_value = r["y_raw"] if (y_scale_factor, y_offset) == (1, 0) else fmt(r["y"])
-                add_text(annotations, font_path, display_value, None, 1, id=f"p{pi}-r{r['row']}-value",
-                         x=xx, y=label_y, text_anchor="middle", font_size=8, fill="#334155")
+                if r.get("n"):display_value+="  (n="+str(r["n"])+")"
+                if r.get('symbol'):display_value+=' '+r['symbol']
+                shift=8 if xx<=(left+right)/2 else -8
+                if panel.get("kind")=="line" and r["lower"] is None:
+                    label_y=yy+18 if yy<top+15 else yy-13
+                if panel.get("kind")=="bar" and r["lower"] is None:shift=0
+                add_text(annotations, font_path, display_value, None, 1,data_key=r['data_key'],data_series=r['series_id'], id=f"p{pi}-r{r['rid']}-value",
+                         x=xx+shift, y=max(top+7,min(bottom-2,label_y)), text_anchor="start" if shift>0 else "end" if shift<0 else "middle", font_size=8, fill="#334155")
         # Lines are separate source-linked marks and stop at every non-observed record.
         if panel.get("kind") == "line":
             for enc in panel["encoding"]:
@@ -557,7 +657,7 @@ def render_chart(ir, root, out):
                         previous = None
                         continue
                     if previous is not None:
-                        segment_id = f"p{pi}-line-r{previous['row']}-r{r['row']}"
+                        segment_id = f"p{pi}-line-r{previous['rid']}-r{r['rid']}"
                         elem(marks, "path", id=segment_id,
                              d=f"M{fmt(xpos(previous))} {fmt(axis_map(previous['y'], y_axis))} L{fmt(xpos(r))} {fmt(axis_map(r['y'], y_axis))}",
                              fill="none", stroke=r["color"], stroke_width=1.8, data_mark="segment",
@@ -579,7 +679,7 @@ def render_chart(ir, root, out):
                 ly = cell_h - 20 - (layout["legend_rows"] - 1 - li // ncol) * 20
             else:
                 continue
-            if panel.get("kind") == "bar":
+            if panel.get("kind") in ("bar","boxplot"):
                 elem(legends, "rect", id=f"p{pi}-legend-swatch-{enc['series_index']}", x=lx, y=ly - 10, width=14, height=10,
                      fill=enc["color"], stroke="#172033", stroke_width=.6, data_series=enc["series_id"])
             else:
@@ -590,6 +690,7 @@ def render_chart(ir, root, out):
             add_text(legends, font_path, enc["label"], max(20, layout["legend_reserve"] - 30) if panel.get("legend_position", "right") == "right" else (right-left)/min(3,len(panel["encoding"]))-24,
                      3, id=f"p{pi}-legend-text-{enc['series_index']}", x=lx + 21, y=ly,
                      font_size=9, text_anchor="start", data_series=enc["series_id"])
+        pub.finish_panel(pnode,panel,layout,style,font_path,pi,map_segments)
         for r in records:
             clean = {k: v for k, v in r.items() if k not in {"x", "y", "lower", "upper"}}
             clean.update(x_value=r["x"], y_value=r["y"], lower_value=r["lower"], upper_value=r["upper"])
@@ -599,11 +700,12 @@ def render_chart(ir, root, out):
     missing_count = sum(r["status"] == "missing" for r in prepared["records"])
     missing_interval_count = sum(r.get("error_status") == "missing" for r in prepared["records"])
     unplottable_count = sum(r["status"] == "unplottable" for r in prepared["records"])
-    footnote = chart.get("footnote", "NA = missing source value; no imputation or inferred statistics.")
     if unplottable_count:
         footnote += " " + str(unplottable_count) + " record(s) unplottable; see data_map.json."
-    add_text(labels, font_path, footnote, width - 24, 2, id="figure-footnote", x=12, y=height - 8,
-             font_size=8, fill="#475569")
+    if footnote.strip():
+        add_text(labels,font_path,footnote,width-24,4,id="figure-footnote",x=12,y=height-max(footer_space,22)+body+2,font_size=body,fill="#475569")
+    pub.furniture(svg,style)
+    pub.audit_layout(svg,font_path,out,style,layout_report)
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     ET.ElementTree(svg).write(out / "figure.svg", encoding="utf-8", xml_declaration=True)
@@ -619,22 +721,10 @@ def render_chart(ir, root, out):
                     writer.writerow([row["values"][c] for c in table["columns"]])
             edited_files.append({"path": name, "source_id": source_id, "sheet": table["sheet"],
                                  "note": "Derived UTF-8 CSV; original source remains immutable"})
-    by_mark, by_cell = {}, {}
-    for r in map_records:
-        mark_ids = [m for m in [r.get("mark_id"), r.get("error_mark_id"), r.get("missing_indicator_id")] if m]
-        mark_ids += r.get("line_segment_ids", [])
-        for mark_id in mark_ids:
-            by_mark[mark_id] = r["data_key"]
-        for role, cell in r["cells"].items():
-            key = "|".join([r["source_id"], r["sheet"], cell["cell"]])
-            by_cell.setdefault(key, [])
-            for mark_id in mark_ids:
-                if mark_id not in by_cell[key]:
-                    by_cell[key].append(mark_id)
     mapping = {"schema_version": "2.0", "source_map": "source cell ↔ data key ↔ SVG mark ID",
                "figure_sha256": sha(out / "figure.svg"), "records": map_records, "segments": map_segments,
                "encoding": encoding, "axes": axes_report, "layout": layout_report,
-               "mark_to_data_key": by_mark, "source_cell_to_marks": by_cell,
+               "style":style,
                "summary": {"records": len(map_records), "expected_observation_marks": sum(r["status"] == "observed" for r in map_records),
                            "missing_records": missing_count, "missing_error_intervals": missing_interval_count,
                            "unplottable_records": unplottable_count,
@@ -642,6 +732,8 @@ def render_chart(ir, root, out):
                            "line_segments": len(map_segments)},
                "data_edits": chart.get("data_edits", []), "edited_data_files": edited_files,
                "statistics": "none", "font": font_report}
+    pub.index(mapping,svg)
+    by_mark,by_cell=mapping['mark_to_data_keys'],mapping['source_cell_to_marks']
     dump(out / "data_map.json", mapping)
     unplottable_ok = unplottable_count == 0 or chart.get("allow_unplottable") is True
     checks = [check("source-cell/data-key/mark bidirectional indexes", bool(by_mark) and bool(by_cell),
@@ -733,7 +825,7 @@ def fit_calibration(nodes, ctm, axis):
         raise ValueError("At least two numeric ticks are required for independent calibration")
     mean_x = sum(p[0] for p in pairs)/len(pairs); mean_y = sum(p[1] for p in pairs)/len(pairs)
     denom = sum((p[0]-mean_x)**2 for p in pairs)
-    if denom <= 1e-20:
+    if denom <= 0:
         raise ValueError("Degenerate tick calibration")
     a = sum((x-mean_x)*(y-mean_y) for x,y in pairs)/denom
     b = mean_y-a*mean_x
@@ -757,6 +849,9 @@ def path_endpoints(node, ctm):
 
 def verify_chart(ir, root, out):
     """Reread cells and recover values from final SVG geometry, not data-* values."""
+    if ir['chart']['panels'][0].get('kind')=='heatmap':
+        from subject import verify_heat
+        return verify_heat(ir,root,Path(out))
     from .graphics import dimensions
     out = Path(out)
     prepared = prepare_records(ir, root)
@@ -766,7 +861,7 @@ def verify_chart(ir, root, out):
     ctm = transforms(svg)
     records = {r["data_key"]: r for r in mapping["records"]}
     expected = {r["data_key"]: r for r in prepared["records"]}
-    checks = [check("data map covers exactly current selected source rows", set(records) == set(expected),
+    checks = [check("data map covers exactly current selected source rows", len(records)==len(mapping['records'])==len(prepared['records']) and set(records) == set(expected),
                     {"mapped": len(records), "expected": len(expected),
                      "missing": sorted(set(expected)-set(records)), "extra": sorted(set(records)-set(expected))})]
     report_records, max_error = [], 0.0
@@ -776,6 +871,12 @@ def verify_chart(ir, root, out):
     geom_tol = 0.002  # root SVG units; at 4 units/mm this is 0.0005 mm (~0.006 px at 300 DPI)
     for pi, panel in enumerate(prepared["panels"]):
         panel_id = panel["id"]
+        layout=mapping["layout"][panel_id]
+        for channel in ("x","y"):
+            pair=[layout["left"],layout["right"]] if channel=="x" else [layout["bottom"],layout["top"]]
+            if panel.get(channel+"_reverse"):pair.reverse()
+            fresh=make_axis(panel,channel,panel["records"],pair)
+            checks+=pub.audit_ticks(pi,channel,panel,nodes,fresh,mapping)
         xnodes = sorted([n for n in svg.iter() if n.get("id","").startswith(f"p{pi}-x-tick-") and local(n.tag)=="line"], key=lambda n:n.get("id"))
         ynodes = sorted([n for n in svg.iter() if n.get("id","").startswith(f"p{pi}-y-tick-") and local(n.tag)=="line"], key=lambda n:n.get("id"))
         stored_axes = mapping["axes"][panel_id]
@@ -848,12 +949,16 @@ def verify_chart(ir, root, out):
                 ok = ok and y_error <= y_tol
                 detail.update(inferred_y=y_value,source_y=source["y"],y_error=y_error,y_tolerance=y_tol)
                 if panel.get("x_scale") == "category":
-                    if panel.get("kind") == "bar":
+                    if panel.get("kind") in ("bar","boxplot"):
                         # Remove the declared local grouped-bar offset, transformed into root units.
                         panel_node = nodes["panel-"+panel_id]
                         pm = ctm(panel_node)
                         scale_x = math.hypot(pm[0],pm[1])
-                        category_x = xx-actual.get("x_offset_svg",0)*scale_x
+                        slot=[e['series_id'] for e in panel['encoding']].index(source['series_id'])
+                        band=abs(layout['right']-layout['left'])/len(categories)*.74
+                        expected_offset=band*((slot+.5)/len(panel['encoding'])-.5)
+                        ok=ok and abs(actual.get("x_offset_svg",0)-expected_offset)<=geom_tol
+                        category_x = xx-expected_offset*scale_x
                     else:
                         category_x = xx
                     nearest = min(categories,key=lambda c:abs(categories[c]-category_x)) if categories else None
@@ -876,9 +981,11 @@ def verify_chart(ir, root, out):
                     wrong_series.add(key);ok=False
                 detail["series_encoding_ok"] = series_ok
                 if panel.get("show_values", True):
-                    value_node = nodes.get(f"p{pi}-r{source['row']}-value")
+                    value_node = nodes.get(f"p{pi}-r{source['rid']}-value")
                     factor, offset = conversion(panel, "y")
                     expected_display = source["y_raw"] if (factor, offset) == (1, 0) else fmt(source["y"])
+                    if source.get("n"):expected_display+="  (n="+str(source["n"])+")"
+                    if source.get('symbol'):expected_display+=' '+source['symbol']
                     display_ok = value_node is not None and "".join(value_node.itertext()) == expected_display
                     ok = ok and display_ok
                     detail["displayed_value"] = {"actual": "".join(value_node.itertext()) if value_node is not None else None,
@@ -903,11 +1010,14 @@ def verify_chart(ir, root, out):
                 report_records.append({**detail,"data_key":key,"result":"fail","error":str(exc)})
         # Compare legend label/swatch against the one encoding used by marks.
         for enc in panel["encoding"]:
+            if panel.get("legend_position")=="none":continue
             swatch = nodes.get(f"p{pi}-legend-swatch-{enc['series_index']}")
             text = nodes.get(f"p{pi}-legend-text-{enc['series_index']}")
             correct = swatch is not None and text is not None and "".join(text.itertext()) == enc["label"]
             if swatch is not None:
-                correct = correct and swatch.get("fill" if panel.get("kind")=="bar" else "stroke") == enc["color"] and swatch.get("data-series")==enc["series_id"]
+                if panel['kind']=='line':
+                    correct=correct and all(n.get('stroke-dasharray')==swatch.get('stroke-dasharray') for n in nodes.values() if n.get('data-mark')=='segment' and n.get('id','').startswith(f'p{pi}-') and n.get('data-series')==enc['series_id'])
+                correct = correct and swatch.get("fill" if panel.get("kind") in ("bar","boxplot") else "stroke") == enc["color"] and swatch.get("data-series")==enc["series_id"]
             if not correct:
                 wrong_series.add(panel_id+":"+enc["series_id"])
             checks.append(check("legend/series/unit alignment: "+panel_id+"/"+enc["series_id"],correct,
@@ -918,12 +1028,22 @@ def verify_chart(ir, root, out):
             checks.append(check("axis label and unit: "+panel_id+"/"+channel,
                                 label is not None and "".join(label.itertext())==expected_label and stored_axes[channel].get("unit")==panel.get(channel+"_unit",""),
                                 {"expected":expected_label,"actual":"".join(label.itertext()) if label is not None else None}))
+        checks+=pub.audit_panel(panel,pi,mapping,nodes,ycal,ctm,apply_mat,invert_screen)
+    checks+=pub.audit_links(mapping,svg)
+    layout_audit=json.loads((out/'layout_audit.json').read_text(encoding='utf8'))
+    issues={k:layout_audit[k] for k in ('text_intersections','outside','unresolved') if layout_audit[k]}
+    checks.append(check('estimated label bounds, collisions and placement',not issues,issues))
+    for panel in prepared['panels']:
+        if panel.get('symbol_column'):
+            label=nodes.get('figure-footnote')
+            checks.append(check('literal annotation key: '+panel['id'],label is not None and ''.join(panel['symbol_key'].split()) in ''.join(''.join(label.itertext()).split())))
     # Segments must join only adjacent observed records of one series.
     segment_ids = set()
     for segment in mapping.get("segments",[]):
         node=nodes.get(segment["segment_id"]);segment_ids.add(segment["segment_id"])
         a,b=records.get(segment["from"]),records.get(segment["to"])
         ok=node is not None and a and b and a["status"]==b["status"]=="observed" and a["series_id"]==b["series_id"]==segment["series_id"]
+        ok=ok and node.get('stroke')==a['color'] and node.get('data-series')==a['series_id']
         if ok:
             try:
                 p1,p2=path_endpoints(node,ctm)
@@ -971,14 +1091,14 @@ def compare_revision(previous, current, previous_ir, ir):
                         allowed.add((key,role))
     changed_cells,semantic_changes,passive=[],[],[]
     fields=["x_raw","y_raw","lower_raw","upper_raw","x_value","y_value","lower_value","upper_value",
-            "series_value","series_id","series_label","source_path","source_id","sheet","row","units","status"]
+            "series_value","series_id","series_label","source_path","source_id","sheet","row","units","status","q1","q3","n","symbol"]
     for key in sorted(set(old)&set(new)):
         for field in fields:
             if old[key].get(field)!=new[key].get(field):
                 semantic_changes.append({"data_key":key,"field":field,"before":old[key].get(field),"after":new[key].get(field)})
         for role in old[key].get("cells",{}):
             before=old[key]["cells"][role].get("source_raw_value")
-            after=new[key]["cells"][role].get("source_raw_value")
+            after=new[key]["cells"].get(role,{}).get("source_raw_value")
             # source_raw_value remains the immutable original; effective raw is x_raw/y_raw.
             if before!=after:
                 changed_cells.append({"data_key":key,"role":role,"before":before,"after":after})
@@ -989,10 +1109,16 @@ def compare_revision(previous, current, previous_ir, ir):
     for change in semantic_changes:
         key=change["data_key"]
         role={"x_raw":"x","x_value":"x","y_raw":"y","y_value":"y","lower_raw":"lower","lower_value":"lower",
-              "upper_raw":"upper","upper_value":"upper","series_value":"series"}.get(change["field"])
+              "upper_raw":"upper","upper_value":"upper","series_value":"series","q1":"q1","q3":"q3","n":"n","symbol":"symbol"}.get(change["field"])
         if role is None or (key,role) not in allowed:
             unauthorized.append(change)
+    checks.append(check("revision retains raw source cells",not changed_cells,changed_cells))
+    checks.append(check("revision retains source identities",
+        {(u['path'],u['sha256']) for u in previous_ir['sources']}=={(u['path'],u['sha256']) for u in ir['sources']}))
     data_unchanged=ir.get("revision_of",{}).get("data_unchanged",False)
+    if data_unchanged:
+        checks.append(check("style revision retains table roles and all effective values",
+            all(old[k]['cells']==new[k]['cells'] for k in set(old)&set(new))))
     ok=not unauthorized and (not data_unchanged or not semantic_changes)
     checks.append(check("revision source-value preservation",ok,
                         {"data_unchanged_required":data_unchanged,"semantic_changes":semantic_changes,"unauthorized":unauthorized}))

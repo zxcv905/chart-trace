@@ -1,3 +1,20 @@
+# V4 方法来源
+
+2026-12-15 阅读下列固定版本的 GitHub 源文件，仅研究方法，未复制上游代码、模板或资源。Matplotlib 采用其项目许可证，Vega-Lite 采用 BSD-3-Clause。运行时不访问网络。
+
+- [lib/matplotlib/axes/_axes.py](https://github.com/matplotlib/matplotlib/blob/5a61a78b8cdb783ce582ae9c87381d486e77e3ce/lib/matplotlib/axes/_axes.py#L4570-L4770)，Git blob 24e4ca7d0a67fd0bcaaeca60d118da4e415f2fe7。五数摘要与原始样本分开处理。lib/charts.py 与 lib/publication.py 只画已报告的端点、中位数与四分位数。
+- [src/compile/scale/domain.ts](https://github.com/vega/vega-lite/blob/3b5f5d4c3f084420d8abbbfc7a8dd5bdbf7b1adc/src/compile/scale/domain.ts#L173-L214)，Git blob 24e2a8097265c2009d11aea3c469ade9068fb932。区分指定范围与推导范围。lib/publication.py 对同单位的面板统一范围，拒绝冲突配置。
+- [lib/matplotlib/backends/backend_svg.py](https://github.com/matplotlib/matplotlib/blob/5a61a78b8cdb783ce582ae9c87381d486e77e3ce/lib/matplotlib/backends/backend_svg.py#L1354-L1375)，Git blob 00790ab698de5c4742c0970cc53405b681751974。核对文本保留与图形路径的区别。生成的 SVG 保留可编辑 text 元素，交付前另查 PDF。
+- [lib/matplotlib/transforms.py](https://github.com/matplotlib/matplotlib/blob/5a61a78b8cdb783ce582ae9c87381d486e77e3ce/lib/matplotlib/transforms.py#L1732-L1742)，Git blob 6ce4543c570d3d4de5068c86e3d9c137e91a716a。导出后重新校准。lib/trace_chart.py 使用实际刻度验证样本标签、端帽和四分位框。
+
+## V3 method provenance
+
+[vega/vega-lite / src/compile/scale/domain.ts](https://github.com/vega/vega-lite/blob/3b5f5d4c3f084420d8abbbfc7a8dd5bdbf7b1adc/src/compile/scale/domain.ts#L172-L223) at 3b5f5d4c3f084420d8abbbfc7a8dd5bdbf7b1adc, Git blob 24e2a8097265c2009d11aea3c469ade9068fb932. BSD-3-Clause
+
+The distinction between explicit data domains and derived ones informed the heatmap range checks. Consulted for design only. No source files, fragments, prompts, assets or executable dependencies were imported from this repository. All new runtime logic was written locally. Runtime is offline.
+
+## Earlier submission history (claims below refer to the earlier version only)
+
 # Sources, internal reuse and implementation boundaries
 
 Read 2026-12-14 from the task-provided `OPEN_SOURCE.md` and `AGENT_PROMPT.md`. No upstream source, artwork, template, font or Skill text was fetched, copied or redistributed for this task. No network access, credentials, installation, upload or publication was used. The links below are provenance references, not this entry's GitHub link.

@@ -399,6 +399,7 @@ def _matplotlib_svg(root,pdf_path,png_path,dpi):
             rx=_length(node.get('r' if name=='circle' else 'rx'));ry=rx if name=='circle' else _length(node.get('ry'))
             patch=Ellipse((cx,cy),2*rx,2*ry,**kw)
         elif name=='line':
+            if stroke=='none' and not style.get('marker-start') and not style.get('marker-end'):return
             path=MPath([(_length(node.get('x1')),_length(node.get('y1'))),(_length(node.get('x2')),_length(node.get('y2')))],[MPath.MOVETO,MPath.LINETO])
         elif name=='path':path=_path(node.get('d',''))
         elif name in {'polygon','polyline'}:
@@ -498,7 +499,7 @@ def export_svg(svg_path,out_dir,stem='figure',dpi=300):
             result['renderer']='Matplotlib strict SVG DOM vector adapter'
             result['adapter']=report
         except Exception as exc:
-            result['errors'].append({'stage':'CairoSVG','error':str(exc),'fallback':'Matplotlib strict SVG DOM adapter'})
+            result.setdefault('warnings',[]).append({'stage':'CairoSVG','error':str(exc),'fallback':'Matplotlib strict SVG DOM adapter'})
             report=_matplotlib_svg(root,pdf_path,png_path,dpi)
             result['renderer']='Matplotlib strict SVG DOM vector adapter'
             result['adapter']=report
@@ -517,13 +518,13 @@ def export_svg(svg_path,out_dir,stem='figure',dpi=300):
         if pdf_path.read_bytes().startswith(b'%PDF-'):
             result['exports']=[pdf_path.name,png_path.name]
         if shutil.which('pdfinfo'):
-            info=subprocess.run(['pdfinfo',str(pdf_path)],capture_output=True,text=True,timeout=20)
+            info=subprocess.run(['pdfinfo',str(pdf_path)],capture_output=True,text=True,errors='replace',timeout=20)
             dims=re.search(r'Page size:\s*([\d.]+)\s*x\s*([\d.]+)\s*pts',info.stdout)
             passed=info.returncode==0 and bool(dims) and abs(float(dims[1])-width_mm/25.4*72)<1 and abs(float(dims[2])-height_mm/25.4*72)<1
             result['checks'].append({'check':stem+' PDF opens and page size','result':'pass' if passed else 'fail','detail':info.stdout or info.stderr})
         else:result['checks'].append({'check':stem+' PDF opens and page size','result':'not_checked','detail':'pdfinfo unavailable'})
         if shutil.which('pdffonts'):
-            fonts=subprocess.run(['pdffonts',str(pdf_path)],capture_output=True,text=True,timeout=20)
+            fonts=subprocess.run(['pdffonts',str(pdf_path)],capture_output=True,text=True,errors='replace',timeout=20)
             lines=[line for line in fonts.stdout.splitlines()[2:] if line.strip()]
             embedded=bool(lines) and all(re.search(r'\byes\s+(?:yes|no)\s+(?:yes|no)\s+\d+\s+\d+\s*$',line) for line in lines)
             detail={'stdout':fonts.stdout,'stderr':fonts.stderr}
@@ -532,7 +533,7 @@ def export_svg(svg_path,out_dir,stem='figure',dpi=300):
                 result['checks'].append({'check':stem+' PDF font parser warning','result':'not_checked','detail':fonts.stderr.strip()})
         else:result['checks'].append({'check':stem+' PDF fonts embedded','result':'not_checked','detail':'pdffonts unavailable'})
         if shutil.which('pdfimages'):
-            images=subprocess.run(['pdfimages','-list',str(pdf_path)],capture_output=True,text=True,timeout=20)
+            images=subprocess.run(['pdfimages','-list',str(pdf_path)],capture_output=True,text=True,errors='replace',timeout=20)
             image_lines=[line for line in images.stdout.splitlines()[2:] if line.strip()]
             result['checks'].append({'check':stem+' PDF contains no rasterized page/image','result':'pass' if images.returncode==0 and not image_lines else 'fail',
                                      'detail':images.stdout or images.stderr})

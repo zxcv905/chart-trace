@@ -1,3 +1,8 @@
+# Current review protocol
+
+Use the generated /app/output/review_template.json as the complete list of fields and element IDs. Copy it to /app/work/review.json only after rendering. Preserve all four hashes including proof_sha256. Open the real PNG, thumbnail and PDF (pdf-view.png is its local raster when available). For edits open original XML, before PNG/PDF, edit audit and the delta. Compare each ID with actual evidence in trace.json and original materials.
+Record reviewer, review_method, semantic_review.status and one item per listed ID with concrete reason and source location. Only supported items can pass. Record visual_review, pdf_review and, for edits, before_review with status and specific observations arrays. Set coverage.status and coverage.detail against the requested outputs. Disclose uncertainty. A clean review uses supported for semantics and pass for checked views and coverage. Leave incomplete work unresolved. Never auto-sign. The first build deliberately awaits review. Run verify after inspection. A changed source, render, map or evidence file requires a fresh build, inspection and review. Use an empty output directory for a new case. For revision_of keep the prior SVG, data map and IR in the same output directory until build reads and archives them.
+
 # Real native review and bounded repair
 
 Reread the current workorder and actual sources, then open the actual `figure.svg`, `figure.png` and a render of `figure.pdf`. For an existing-SVG edit also open `before.png`/`before.pdf`, the original XML and `edit_audit.json`. Do not review only the IR, a data map, a quote matcher or a structural check.
@@ -6,22 +11,7 @@ For every panel, verify source rows and scientific labels, x/y/series assignment
 
 After actual inspection, write `review.json`:
 
-```json
-{
-  "figure_sha256":"actual output/figure.svg hash",
-  "ir_sha256":"actual output/figure_ir.json hash",
-  "preview_sha256":"actual output/figure.png hash",
-  "reviewer":"actual same-Agent or independent review, honestly described",
-  "review_method":"actual files and PDF rendering tool inspected",
-  "semantic_review":{"status":"supported","items":[
-    {"element_id":"chart","status":"supported","reason":"specific whole-chart source judgement"},
-    {"element_id":"actual panel ID","status":"supported","reason":"specific panel/source judgement"}
-  ]},
-  "visual_review":{"status":"pass","observations":["specific observed preview details"]},
-  "coverage":{"status":"pass","detail":"every workorder element checked; unknowns explained"},
-  "uncertainty":[]
-}
-```
+Use every field in the emitted review_template.json, including proof_sha256, pdf_review and the edit-specific before_review.
 
 Chart reviews require `chart` and every panel ID. Existing-SVG edits require every target ID instead. Items marked contradicted, ambiguous or not reviewed do not count as supported. Nonblocking limitations (for example a visually verified CJK collection-face substitution) must be explicit; unsupported required content and unreadable sources are blocking. Never claim an independent second reviewer, human approval or official baseline comparison unless it actually occurred.
 

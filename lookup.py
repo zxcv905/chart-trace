@@ -16,8 +16,14 @@ def main():
     records = {r["data_key"]: r for r in mapping.get("records", [])}
     if args.mark:
         key = mapping.get("mark_to_data_key", {}).get(args.mark)
-        result = {"query": {"mark": args.mark}, "found": key is not None, "data_key": key,
-                  "record": records.get(key)}
+        keys=mapping.get("mark_to_data_keys",{}).get(args.mark,[key] if key else [])
+        for segment in mapping.get("segments",[]):
+            if segment["segment_id"]==args.mark:
+                keys=[segment["from"],segment["to"]]
+                break
+        key=keys[0] if len(keys)==1 else None
+        result = {"query": {"mark": args.mark}, "found": bool(keys), "data_key": key,
+                  "record": records.get(key),"data_keys":keys,"records":[records[k] for k in keys]}
     else:
         key = args.cell if args.cell in mapping.get("source_cell_to_marks", {}) else None
         if key is None:

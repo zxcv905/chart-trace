@@ -1,4 +1,9 @@
-# ChartTrace
+# ChartTrace V4 · 科研数据图表生成与编辑
+
+适用于科研表格出图、统一样式、按原单元格返修以及已有 SVG 的局部编辑。使用流程见 [SKILL.md](SKILL.md)。宽表、五数摘要、样本量、显著性原文和出版样式见 [配置指南](rules/publication.md)。原生 Agent 负责解释任务和复核成图。
+
+prepare 将来源哈希和内容预览写入 work/source_index.json。首轮 build 会输出可编辑图和复核模板，等待看图。复核后再用 verify 验证。除热图与外部 SVG 外，检查 layout_audit.json 中的布局诊断，以及 data_map.json 中的 mark_to_data_keys。折线段可查回两个端点。核对改图前后记录时保留源输入、figure_ir.json、样式、版本、环境探测和运行记录。所有自测均不能替代正式案例评测。
+
 
 ChartTrace is an offline Agent Skill for **source-value scientific charts**, not a prepared answer set. A native Agent reads the real workorder/materials and writes a source-bound IR; deterministic Python rereads source cells, renders editable SVG and real vector PDF/PNG, reverses final SVG geometry through actual ticks, and requires a hash-bound native scientific/visual review before completion.
 
@@ -6,7 +11,7 @@ ChartTrace is an offline Agent Skill for **source-value scientific charts**, not
 
 Install the text Skill at `/skills/weekly-skill` in the evaluation environment. It never installs packages or accesses the network. Python 3.10+ and host-provided Matplotlib, Pillow, fontTools and jsonschema are required for the tested complete path; openpyxl is additionally required only for XLSX. Poppler `pdfinfo`, `pdffonts`, `pdfimages` and `pdftoppm` are optional but recommended for independent PDF inspection. CairoSVG is preferred when already present; otherwise the included strict SVG-DOM adapter uses Matplotlib for vector PDF and raster PNG.
 
-The actual development runtime was Python 3.12.4, Matplotlib 3.10.9, Pillow 12.2.0, fontTools 4.62.1, jsonschema 4.25.1 and openpyxl 3.1.5; CairoSVG, Inkscape and rsvg-convert were unavailable. These are observations, not evaluator-environment guarantees. Run the probe and preserve its actual output.
+The original release was tested with Python 3.12.4, Matplotlib 3.10.9, Pillow 12.2.0, fontTools 4.62.1, jsonschema 4.25.1 and openpyxl 3.1.5; CairoSVG, Inkscape and rsvg-convert were unavailable. These are observations, not evaluator-environment guarantees. Run the probe and preserve its actual output.
 
 No fonts, binaries, upstream code, credentials, external models or personal files are bundled. Font discovery checks cmap coverage and records internal names/substitution. Font collections can expose only face 0 to the strict fallback; inspect the PDF and disclose this limitation.
 
@@ -51,7 +56,7 @@ Read `rules/ir.md` for the complete internal format and `schema/figure_ir.schema
 
 The chart IR explicitly selects columns and exact row filters. `lower_column`/`upper_column` are absolute endpoints. `x_conversion`/`y_conversion` support only a declared affine `scale`/`offset`; original text, parsed value, converted value and target unit are retained. `NA` never becomes zero. Log-nonpositive and explicit-domain exclusions are not silently clipped or replaced.
 
-For a second generated-chart revision, keep the prior output and set `revision_of` to its exact `figure.svg`, `data_map.json` and `figure_ir.json` hashes. `data_unchanged:true` requires style-only semantics; `chart.data_edits` permits only explicit exact-precondition source-cell corrections and emits a derived CSV. For an input SVG, `mode:"edit"` performs minimal ID-targeted patches and canonical non-target XML comparison; see `rules/ir.md`.
+For line, scatter, boxplot and bar chart revisions, keep the prior output and set `revision_of` to its exact `figure.svg`, `data_map.json` and `figure_ir.json` hashes. `data_unchanged:true` requires style-only semantics; `chart.data_edits` permits only explicit exact-precondition source-cell corrections and emits a derived CSV. For an input SVG, `mode:"edit"` performs minimal ID-targeted patches and canonical non-target XML comparison; see `rules/ir.md`.
 
 ## Checks and boundaries
 
@@ -59,4 +64,4 @@ The validator independently rereads current sources and actual SVG marks. It fit
 
 Other checks cover exact source hash/cell evidence, editable text/layers, source/map completeness, missing and unplottable dispositions, axis labels/units, converted display labels, legend labels/colors/series, physical PNG pixels/DPI, PDF page size/fonts/vector content, artifact hashes, output contract and native review. Color-space/ICC intent and scientific semantics are not inferred from a structural pass.
 
-Current boundaries: no heatmap/boxplot/histogram/pie renderer, no automatic PDF table extraction/OCR digitization, no arbitrary CSS/SVG renderer, no shared-definition or unprovenanced numerical SVG edits, no statistical method selection, no certified CMYK/ICC/journal compliance and no claim of official-harness validation or baseline score gain. Complex/dense labels can require a larger canvas or native redesign; failures remain disclosed. The supplied `GITHUB_URL.txt` is intentionally absent: no public project URL or GitHub bonus is claimed.
+Current boundaries: single-panel long-table heatmaps only, boxplots require supplied summaries, no histogram/pie renderer, no automatic PDF table extraction/OCR digitization, no arbitrary CSS/SVG renderer, no shared-definition or unprovenanced numerical SVG edits, no statistical method selection, no certified CMYK/ICC/journal compliance and no claim of official-harness validation or baseline score gain. Complex/dense labels can require a larger canvas or native redesign; failures remain disclosed. `GITHUB_URL.txt` identifies the project. Verify public access and version alignment separately.

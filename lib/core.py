@@ -339,7 +339,7 @@ def index_inputs(case, root, work):
                     book = openpyxl.load_workbook(path, read_only=True, data_only=False)
                     try:
                         entry['sheets'] = [{'name': ws.title, 'max_row': ws.max_row, 'max_column': ws.max_column,
-                                            'rows': [[cell.value for cell in row] for row in ws.iter_rows()]}
+                                            'rows': [[cell.value.isoformat() if hasattr(cell.value,'isoformat') else str(cell.value) if cell.value is not None and not isinstance(cell.value,(float,int,str,bool)) else cell.value for cell in row] for row in ws.iter_rows()]}
                                            for ws in book.worksheets]
                         entry['status'] = 'workbook_indexed_requires_native_header_review'
                     finally:
@@ -368,6 +368,15 @@ def index_inputs(case, root, work):
             entry.update(status='failed', error=str(exc))
         entries.append(entry)
     dump(Path(work) / 'materials.json', entries)
+    digest=[]
+    for i,e in enumerate(entries,1):
+        item={k:e.get(k) for k in ('path','status','sha256','size_bytes')}
+        item['id']='S'+str(i)
+        if 'lines' in e:item.update(line_count=len(e['lines']),preview=[v['text'][:300] for v in e['lines'][:4]])
+        if 'sheets' in e:item['sheets']=[dict(name=s['name'],rows=s['max_row'],columns=s['max_column'],preview=[r[:15] for r in s['rows'][:4]]) for s in e['sheets']]
+        if 'elements' in e:item['id_preview']=[n['id'] for n in e['elements'] if n['id']][:25]
+        digest.append(item)
+    dump(Path(work)/'source_index.json',dict(materials=digest,sources=[{k:e[k] for k in ('id','path','sha256')} for e in digest if e['sha256']]))
     return entries
 
 
